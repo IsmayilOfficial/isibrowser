@@ -11,6 +11,7 @@
 ## Table of Contents
 
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Technology Stack](#technology-stack)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
@@ -50,6 +51,40 @@
 - **User Authentication & Accounts**: No login, registration, session cookies, or multi-user access control exists.
 - **Database & Migrations**: No PostgreSQL, SQLite, Prisma, Drizzle, or Firebase database exists; all state is browser-local via `localStorage`.
 - **Native Desktop (`WebContentsView`) Runtime**: No Electron `main.js` or `preload.js` files exist in this repository; browsing is rendered in the React web viewport via `/api/browse` and `/api/search`.
+
+---
+
+## Screenshots
+
+### Start Page & Matilda AI Panel
+
+Multi-tab dark-purple workspace with the configurable New Tab search box, quick engine switcher, and Matilda's `340px` assistant panel featuring voice controls and inline SVG mascot.
+
+![исиBrowser Start Page and Matilda Assistant Panel](docs/screenshots/new-tab-workspace.png)
+
+### Live Search & Page Reader
+
+Address bar queries automatically route through the user's configured default search engine (shown here with Wikipedia OpenSearch results).
+
+![исиBrowser Wikipedia Search Results](docs/screenshots/wikipedia-search-results.png)
+
+### Settings — Default Search Engine (`isi://settings`)
+
+Configure DuckDuckGo, Google, YouTube, Wikipedia, Bing, Ecosia, or a custom `%s` URL template with a live address bar preview.
+
+![исиBrowser Default Search Engine Settings](docs/screenshots/settings-search-engine.png)
+
+### Settings — Matilda & Speech Controls
+
+Adjust Matilda's system voice, speech rate, pitch, volume, voice preview playback, speech-recognition language, reply length, and sensitive-action confirmation prompts.
+
+![исиBrowser Matilda and Speech Settings](docs/screenshots/settings-speech.png)
+
+### Settings — Browser Preferences
+
+Customize startup behavior, Home button destination, purple accent palette (`Royal Violet`, `Midnight Plum`, `Berry Orchid`), and tab strip density.
+
+![исиBrowser Preferences Settings](docs/screenshots/settings-preferences.png)
 
 ---
 
@@ -106,7 +141,8 @@ For full architectural details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 │   ├── DEPLOYMENT.md            # Build and hosting operational guide
 │   ├── DEVELOPMENT.md           # Developer onboarding and extension recipes
 │   ├── ROADMAP.md               # Implemented vs. future roadmap
-│   └── SECURITY.md              # Security controls, SSRF checks, and known limitations
+│   ├── SECURITY.md              # Security controls, SSRF checks, and known limitations
+│   └── screenshots/             # Verified UI screenshots referenced in README.md
 └── src/
     ├── App.tsx                  # Root browser shell, tab/history/bookmark state, Matilda 12-step loop
     ├── index.css                # Tailwind v4 setup, theme accent variables, mascot keyframe animations
