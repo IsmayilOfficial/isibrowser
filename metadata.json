@@ -1,0 +1,6 @@
+{
+  "name": "исиBrowser",
+  "description": "Dark purple web browser workspace with built-in AI assistant Matilda, speech controls, and comprehensive browser settings.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

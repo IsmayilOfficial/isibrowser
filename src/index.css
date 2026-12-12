@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --isi-bg: #0b0814;
+    --isi-surface: #140f24;
+    --isi-elevated: #1c1532;
+    --isi-border: #2e234e;
+    --isi-accent: #8b5cf6;
+    --isi-accent-strong: #a855f7;
+    --isi-pink: #ec4899;
+  }
+
+  [data-theme-accent="plum"] {
+    --isi-accent: #a855f7;
+    --isi-accent-strong: #c084fc;
+    --isi-pink: #f43f5e;
+  }
+
+  [data-theme-accent="berry"] {
+    --isi-accent: #c026d3;
+    --isi-accent-strong: #e879f9;
+    --isi-pink: #ec4899;
+  }
+
+  body {
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--isi-bg);
+    color: #f4efff;
+    margin: 0;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Matilda mascot animations */
+.matilda-open-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: matilda-blink 4.2s infinite;
+}
+
+.matilda-svg[data-mood="happy"] .matilda-open-eyes {
+  display: none;
+}
+
+.matilda-happy-eyes,
+.matilda-happy-sparkles,
+.matilda-thinking-dots {
+  display: none;
+}
+
+.matilda-svg[data-mood="happy"] .matilda-happy-eyes,
+.matilda-svg[data-mood="happy"] .matilda-happy-sparkles {
+  display: block;
+}
+
+.matilda-svg[data-mood="thinking"] .matilda-thinking-dots {
+  display: block;
+}
+
+.matilda-svg[data-mood="thinking"] .matilda-dot-1 {
+  animation: matilda-dot-bounce 1s infinite 0s;
+}
+.matilda-svg[data-mood="thinking"] .matilda-dot-2 {
+  animation: matilda-dot-bounce 1s infinite 0.2s;
+}
+.matilda-svg[data-mood="thinking"] .matilda-dot-3 {
+  animation: matilda-dot-bounce 1s infinite 0.4s;
+}
+
+@keyframes matilda-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes matilda-dot-bounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matilda-open-eyes,
+  .matilda-svg[data-mood="thinking"] .matilda-dot-1,
+  .matilda-svg[data-mood="thinking"] .matilda-dot-2,
+  .matilda-svg[data-mood="thinking"] .matilda-dot-3 {
+    animation: none;
+  }
+}
