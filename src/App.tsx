@@ -27,8 +27,11 @@ import {
   INTERNAL_NEWTAB_URL,
   INTERNAL_SETTINGS_URL,
   buildSearchUrl,
+  createBackupPayload,
   getEngineLabel,
+  getQuickPromptsForTab,
   mergeSettings,
+  parseAndValidateBackup,
   resolveAddressInput,
 } from './utils/browserLogic';
 import { BrowserViewport } from './components/BrowserViewport';
@@ -947,6 +950,52 @@ export default function App() {
     ]);
   }, [handleStopMatilda]);
 
+  const handleSummarizeActivePage = useCallback(() => {
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    if (!tab || tab.url.startsWith('isi://')) return;
+    setMatildaOpen(true);
+    if (matildaBusy) return;
+    const isSearch = tab.pageData?.sourceType === 'search';
+    const prompt = isSearch
+      ? `Read the current search results on "${tab.title}" and summarize the most helpful links.`
+      : `Read the visible text of "${tab.title}" (${tab.url}) and give me a clear summary with the key points.`;
+    handleSendToMatilda(prompt);
+  }, [handleSendToMatilda, matildaBusy]);
+
+  const handleExportBackup = useCallback(() => {
+    const payload = createBackupPayload({
+      settings: settingsRef.current,
+      bookmarks,
+      history,
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const downloadUrl = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const anchor = document.createElement('a');
+    anchor.href = downloadUrl;
+    anchor.download = `isibrowser-backup-${dateStamp}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(downloadUrl);
+  }, [bookmarks, history]);
+
+  const handleImportBackup = useCallback((rawJson: string) => {
+    const parsed = parseAndValidateBackup(rawJson);
+    if (!parsed.ok) {
+      return { ok: false, message: parsed.error };
+    }
+    setSettings(parsed.data.settings);
+    setBookmarks(parsed.data.bookmarks);
+    setHistory(parsed.data.history);
+    return {
+      ok: true,
+      message: `Restored settings, ${parsed.data.bookmarks.length} bookmarks, and ${parsed.data.history.length} history entries.`,
+    };
+  }, []);
+
   const isBookmarked = Boolean(
     activeTab && !activeTab.url.startsWith('isi://') && bookmarks.some((b) => b.url === activeTab.url)
   );
@@ -1175,11 +1224,14 @@ export default function App() {
             onResetDefaults={() => setSettings(structuredClone(DEFAULT_SETTINGS))}
             onClearHistory={() => setHistory([])}
             onClearBookmarks={() => setBookmarks([])}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
             historyCount={history.length}
             bookmarkCount={bookmarks.length}
             onNavigate={navigateTab}
             onOpenSettings={openSettingsTab}
             onReload={reloadActiveTab}
+            onSummarizePage={handleSummarizeActivePage}
             viewportRef={viewportRef}
           />
         )}
@@ -1191,6 +1243,7 @@ export default function App() {
           statusText={matildaStatus}
           messages={chatEntries}
           speechSettings={settings.matilda}
+          quickPrompts={getQuickPromptsForTab(activeTab)}
           onSendMessage={handleSendToMatilda}
           onStop={handleStopMatilda}
           onReset={handleResetMatilda}

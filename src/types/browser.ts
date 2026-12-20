@@ -11,6 +11,8 @@ export type StartupBehavior = 'newtab' | 'restore' | 'specific';
 export type ThemeAccent = 'royal' | 'plum' | 'berry';
 export type TabDensity = 'standard' | 'compact';
 export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
+export type ReaderFontSize = 'sm' | 'md' | 'lg' | 'xl';
+export type ReaderMeasure = 'narrow' | 'normal' | 'wide';
 
 export interface SearchEngineDefinition {
   id: SearchEngineId;
@@ -53,6 +55,8 @@ export interface BrowserPreferences {
   themeAccent: ThemeAccent;
   saveHistory: boolean;
   blockTrackers: boolean;
+  readerFontSize: ReaderFontSize;
+  readerMeasure: ReaderMeasure;
 }
 
 export interface BrowserSettings {
@@ -78,9 +82,22 @@ export interface LoadedPageData {
   description?: string;
   sourceType: 'wikipedia' | 'web' | 'search' | 'youtube-demo' | 'github-demo';
   textContent: string;
+  paragraphs?: string[];
+  imageUrl?: string;
+  siteName?: string;
+  wordCount?: number;
+  readingTimeMinutes?: number;
   links: Array<{ label: string; url: string; subtitle?: string }>;
   searchQuery?: string;
   searchEngine?: SearchEngineId;
+}
+
+export interface BackupPayload {
+  version: 1;
+  exportedAt: string;
+  settings: BrowserSettings;
+  bookmarks: BookmarkItem[];
+  history: HistoryItem[];
 }
 
 export interface BookmarkItem {

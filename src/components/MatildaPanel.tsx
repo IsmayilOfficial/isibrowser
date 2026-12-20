@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, RotateCcw, Send, Sliders, Square, Volume2 } from 'lucide-react';
 import type { MatildaChatEntry, MatildaMood, MatildaSpeechSettings } from '../types/browser';
+import type { QuickPromptChip } from '../utils/browserLogic';
 import { MatildaMascot } from './MatildaMascot';
 
 interface MatildaPanelProps {
@@ -10,6 +11,7 @@ interface MatildaPanelProps {
   statusText: string;
   messages: MatildaChatEntry[];
   speechSettings: MatildaSpeechSettings;
+  quickPrompts: QuickPromptChip[];
   onSendMessage: (text: string) => void;
   onStop: () => void;
   onReset: () => void;
@@ -36,6 +38,7 @@ export function MatildaPanel({
   statusText,
   messages,
   speechSettings,
+  quickPrompts,
   onSendMessage,
   onStop,
   onReset,
@@ -253,6 +256,27 @@ export function MatildaPanel({
         })}
         <div ref={messagesEndRef} />
       </div>
+
+      {/* Quick Prompt Chips */}
+      {quickPrompts.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-t border-[#261d42] bg-[#110c20] px-2.5 py-2"
+          aria-label="Quick prompts"
+          data-testid="matilda-quick-prompts"
+        >
+          {quickPrompts.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              disabled={isBusy}
+              onClick={() => submitText(chip.prompt)}
+              className="rounded-lg border border-[#322657] bg-[#1a1330] px-2.5 py-1 text-[11px] font-medium text-[#d8cbf7] hover:border-purple-400/70 hover:bg-[#231942] hover:text-white disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Chat Composer */}
       <form

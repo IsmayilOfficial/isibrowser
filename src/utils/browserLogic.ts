@@ -1,5 +1,11 @@
 import type {
+  BackupPayload,
+  BookmarkItem,
   BrowserSettings,
+  BrowserTab,
+  HistoryItem,
+  ReaderFontSize,
+  ReaderMeasure,
   SearchEngineDefinition,
   SearchEngineId,
 } from '../types/browser';
@@ -84,6 +90,8 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
     themeAccent: 'royal',
     saveHistory: true,
     blockTrackers: true,
+    readerFontSize: 'md',
+    readerMeasure: 'normal',
   },
 };
 
@@ -229,6 +237,19 @@ export function mergeSettings(raw: Partial<BrowserSettings> | null | undefined):
         typeof preferences.blockTrackers === 'boolean'
           ? preferences.blockTrackers
           : DEFAULT_SETTINGS.preferences.blockTrackers,
+      readerFontSize:
+        preferences.readerFontSize === 'sm' ||
+        preferences.readerFontSize === 'md' ||
+        preferences.readerFontSize === 'lg' ||
+        preferences.readerFontSize === 'xl'
+          ? (preferences.readerFontSize as ReaderFontSize)
+          : DEFAULT_SETTINGS.preferences.readerFontSize,
+      readerMeasure:
+        preferences.readerMeasure === 'narrow' ||
+        preferences.readerMeasure === 'normal' ||
+        preferences.readerMeasure === 'wide'
+          ? (preferences.readerMeasure as ReaderMeasure)
+          : DEFAULT_SETTINGS.preferences.readerMeasure,
     },
   };
 }
@@ -331,4 +352,177 @@ export function getEngineLabel(settings: BrowserSettings): string {
   return (
     SEARCH_ENGINES.find((e) => e.id === settings.search.defaultEngine)?.name || 'DuckDuckGo'
   );
+}
+
+export function estimateReadingStats(text: string): {
+  wordCount: number;
+  readingTimeMinutes: number;
+} {
+  const cleaned = String(text || '').trim();
+  if (!cleaned) {
+    return { wordCount: 0, readingTimeMinutes: 0 };
+  }
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
+  return { wordCount, readingTimeMinutes };
+}
+
+export function splitIntoParagraphs(text: string): string[] {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  const blocks = raw
+    .split(/\n{2,}|\r\n\r\n/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => p.length > 0);
+  if (blocks.length > 1) return blocks;
+  return [raw.replace(/\s+/g, ' ').trim()];
+}
+
+function isSafeBookmarkOrHistoryUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function createBackupPayload(input: {
+  settings: BrowserSettings;
+  bookmarks: BookmarkItem[];
+  history: HistoryItem[];
+}): BackupPayload {
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings: mergeSettings(input.settings),
+    bookmarks: input.bookmarks.slice(0, 500),
+    history: input.history.slice(0, 300),
+  };
+}
+
+export function parseAndValidateBackup(
+  rawJson: string
+): { ok: true; data: BackupPayload } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'The selected file is not valid JSON.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Backup file must contain a JSON object.' };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const hasAnySection =
+    'settings' in obj || 'bookmarks' in obj || 'history' in obj;
+  if (!hasAnySection) {
+    return {
+      ok: false,
+      error: 'Backup file does not contain settings, bookmarks, or history.',
+    };
+  }
+
+  const settings = mergeSettings(
+    obj.settings && typeof obj.settings === 'object'
+      ? (obj.settings as Partial<BrowserSettings>)
+      : undefined
+  );
+
+  const bookmarks: BookmarkItem[] = [];
+  const seenBookmarks = new Set<string>();
+  if (Array.isArray(obj.bookmarks)) {
+    for (const item of obj.bookmarks) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const url = typeof rec.url === 'string' ? rec.url.trim() : '';
+      if (!url || !isSafeBookmarkOrHistoryUrl(url) || seenBookmarks.has(url)) continue;
+      seenBookmarks.add(url);
+      bookmarks.push({
+        url,
+        title:
+          typeof rec.title === 'string' && rec.title.trim()
+            ? rec.title.trim().slice(0, 200)
+            : url,
+        createdAt:
+          typeof rec.createdAt === 'string' && rec.createdAt.trim()
+            ? rec.createdAt.trim()
+            : new Date().toISOString(),
+      });
+      if (bookmarks.length >= 500) break;
+    }
+  }
+
+  const history: HistoryItem[] = [];
+  if (Array.isArray(obj.history)) {
+    for (const item of obj.history) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const url = typeof rec.url === 'string' ? rec.url.trim() : '';
+      if (!url || !isSafeBookmarkOrHistoryUrl(url)) continue;
+      history.push({
+        url,
+        title:
+          typeof rec.title === 'string' && rec.title.trim()
+            ? rec.title.trim().slice(0, 200)
+            : url,
+        visitedAt:
+          typeof rec.visitedAt === 'string' && rec.visitedAt.trim()
+            ? rec.visitedAt.trim()
+            : new Date().toISOString(),
+      });
+      if (history.length >= 300) break;
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      version: 1,
+      exportedAt:
+        typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+      settings,
+      bookmarks,
+      history,
+    },
+  };
+}
+
+export interface QuickPromptChip {
+  label: string;
+  prompt: string;
+}
+
+export function getQuickPromptsForTab(
+  tab: Pick<BrowserTab, 'url' | 'title' | 'pageData'> | undefined
+): QuickPromptChip[] {
+  if (!tab || tab.url === INTERNAL_NEWTAB_URL) {
+    return [
+      { label: 'Explore Wikipedia', prompt: 'Search Wikipedia for Space exploration' },
+      { label: 'Open settings', prompt: 'Open browser settings' },
+      { label: 'List open tabs', prompt: 'List all currently open tabs' },
+    ];
+  }
+  if (tab.url === INTERNAL_SETTINGS_URL) {
+    return [
+      { label: 'Switch to search', prompt: 'Open the search engine settings section' },
+      { label: 'Speech settings', prompt: 'Open Matilda speech settings' },
+      { label: 'List open tabs', prompt: 'List all currently open tabs' },
+    ];
+  }
+  if (tab.pageData?.sourceType === 'search') {
+    return [
+      { label: 'Summarize results', prompt: 'Read the current search results and summarize the best links.' },
+      { label: 'Open top result', prompt: 'Inspect the page elements and open the first search result.' },
+      { label: 'Bookmark search', prompt: 'Bookmark this page.' },
+    ];
+  }
+  return [
+    { label: 'Summarize page', prompt: 'Read this page text and give me a clear summary with the key points.' },
+    { label: 'Key takeaways', prompt: 'Read this page and list the 3 to 5 main takeaways.' },
+    { label: 'Explain simply', prompt: 'Read this page and explain it in simple, friendly terms.' },
+    { label: 'Bookmark page', prompt: 'Bookmark this page.' },
+  ];
 }

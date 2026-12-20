@@ -4,12 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai';
-import { isPublicHttpUrl } from './src/utils/browserLogic';
+import {
+  estimateReadingStats,
+  isPublicHttpUrl,
+  splitIntoParagraphs,
+} from './src/utils/browserLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const MODEL_NAME = 'gemini-4-hydrogen';
 
 const MATILDA_SYSTEM_PROMPT =
@@ -265,11 +269,87 @@ function stripTags(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 }
 
+function extractMetaContent(html: string, names: string[]): string {
+  for (const name of names) {
+    const pattern = new RegExp(
+      `<meta\\b[^>]+(?:property|name)=["']${name}["'][^>]*content=["']([^"']+)["'][^>]*>`,
+      'i'
+    );
+    const reversePattern = new RegExp(
+      `<meta\\b[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']${name}["'][^>]*>`,
+      'i'
+    );
+    const match = html.match(pattern) || html.match(reversePattern);
+    if (match && match[1]) {
+      return decodeHtmlEntities(match[1]).trim();
+    }
+  }
+  return '';
+}
+
+function createRateLimiter(options: { maxRequests: number; windowMs: number; label: string }) {
+  const buckets = new Map<string, number[]>();
+  const { maxRequests, windowMs, label } = options;
+
+  const cleanupTimer = setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [key, timestamps] of buckets.entries()) {
+      const kept = timestamps.filter((t) => t > cutoff);
+      if (kept.length === 0) {
+        buckets.delete(key);
+      } else {
+        buckets.set(key, kept);
+      }
+    }
+  }, Math.max(30_000, windowMs));
+  cleanupTimer.unref?.();
+
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const existing = (buckets.get(ip) || []).filter((t) => t > cutoff);
+
+    if (existing.length >= maxRequests) {
+      const oldest = existing[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `Too many ${label} requests. Please wait ${retryAfterSec}s and try again.`,
+      });
+      return;
+    }
+
+    existing.push(now);
+    buckets.set(ip, existing);
+    res.setHeader('X-RateLimit-Limit', String(maxRequests));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, maxRequests - existing.length)));
+    next();
+  };
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  app.post('/api/matilda/chat', async (req, res) => {
+  const matildaRateLimit = createRateLimiter({
+    maxRequests: 20,
+    windowMs: 60_000,
+    label: 'Matilda chat',
+  });
+  const searchRateLimit = createRateLimiter({
+    maxRequests: 60,
+    windowMs: 60_000,
+    label: 'search',
+  });
+  const browseRateLimit = createRateLimiter({
+    maxRequests: 40,
+    windowMs: 60_000,
+    label: 'browse',
+  });
+
+  app.post('/api/matilda/chat', matildaRateLimit, async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       res.status(503).json({
@@ -326,7 +406,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/search', async (req, res) => {
+  app.get('/api/search', searchRateLimit, async (req, res) => {
     const query = String(req.query.q || '').trim();
     const engine = String(req.query.engine || 'duckduckgo').toLowerCase();
 
@@ -417,7 +497,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/browse', async (req, res) => {
+  app.get('/api/browse', browseRateLimit, async (req, res) => {
     const rawUrl = String(req.query.url || '').trim();
     const validation = isPublicHttpUrl(rawUrl);
     if (!validation.valid || !validation.normalized) {
@@ -443,13 +523,26 @@ async function startServer() {
             title?: string;
             description?: string;
             extract?: string;
+            thumbnail?: { source?: string };
           };
+          const extractText = data.extract || 'No article summary available.';
+          const paragraphs = splitIntoParagraphs(extractText);
+          const stats = estimateReadingStats(extractText);
+          const thumbCheck = data.thumbnail?.source
+            ? isPublicHttpUrl(data.thumbnail.source)
+            : { valid: false as const };
+
           res.json({
             url: validation.normalized,
             title: data.title || slug.replace(/_/g, ' '),
             description: data.description || 'Wikipedia Encyclopedia Article',
+            siteName: 'Wikipedia',
             sourceType: 'wikipedia',
-            textContent: data.extract || 'No article summary available.',
+            textContent: extractText,
+            paragraphs,
+            imageUrl: thumbCheck.valid ? thumbCheck.normalized : undefined,
+            wordCount: stats.wordCount,
+            readingTimeMinutes: stats.readingTimeMinutes,
             links: [
               {
                 label: 'Open on Wikipedia',
@@ -478,7 +571,8 @@ async function startServer() {
         signal: AbortSignal.timeout(7000),
       });
 
-      const finalCheck = isPublicHttpUrl(response.url || validation.normalized);
+      const finalUrl = response.url || validation.normalized;
+      const finalCheck = isPublicHttpUrl(finalUrl);
       if (!finalCheck.valid) {
         res.status(403).json({ error: 'Redirect target is not a public web address.' });
         return;
@@ -486,7 +580,23 @@ async function startServer() {
 
       const html = (await response.text()).slice(0, 220000);
       const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      const title = titleMatch ? stripTags(titleMatch[1]) : parsed.hostname;
+      const ogTitle = extractMetaContent(html, ['og:title', 'twitter:title']);
+      const metaDescription = extractMetaContent(html, ['og:description', 'description', 'twitter:description']);
+      const siteName = extractMetaContent(html, ['og:site_name']) || new URL(finalUrl).hostname.replace(/^www\./, '');
+      const rawOgImage = extractMetaContent(html, ['og:image', 'twitter:image']);
+
+      let imageUrl: string | undefined;
+      if (rawOgImage) {
+        try {
+          const absImg = new URL(rawOgImage, finalUrl).toString();
+          const imgCheck = isPublicHttpUrl(absImg);
+          if (imgCheck.valid) imageUrl = imgCheck.normalized;
+        } catch {
+          // Ignore malformed image metadata
+        }
+      }
+
+      const title = ogTitle || (titleMatch ? stripTags(titleMatch[1]) : parsed.hostname);
 
       const cleanedHtml = html
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -504,7 +614,7 @@ async function startServer() {
         const label = stripTags(match[2]).slice(0, 90);
         if (!label || !href || href.startsWith('#') || href.startsWith('javascript:')) continue;
         try {
-          const absUrl = new URL(href, response.url || validation.normalized).toString();
+          const absUrl = new URL(href, finalUrl).toString();
           if ((absUrl.startsWith('http://') || absUrl.startsWith('https://')) && !seenUrls.has(absUrl)) {
             seenUrls.add(absUrl);
             links.push({ label, url: absUrl, subtitle: new URL(absUrl).hostname });
@@ -515,14 +625,39 @@ async function startServer() {
       }
 
       const bodyMatch = cleanedHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-      const textContent = stripTags(bodyMatch ? bodyMatch[1] : cleanedHtml).slice(0, 12000);
+      const bodyHtml = bodyMatch ? bodyMatch[1] : cleanedHtml;
+
+      const paragraphs: string[] = [];
+      const pRegex = /<(?:p|li|blockquote|h2|h3)\b[^>]*>([\s\S]*?)<\/(?:p|li|blockquote|h2|h3)>/gi;
+      let pMatch: RegExpExecArray | null;
+      const seenParagraphs = new Set<string>();
+      let totalChars = 0;
+
+      while ((pMatch = pRegex.exec(bodyHtml)) !== null && paragraphs.length < 36 && totalChars < 12000) {
+        const cleanP = stripTags(pMatch[1]);
+        if (cleanP.length >= 28 && !seenParagraphs.has(cleanP)) {
+          seenParagraphs.add(cleanP);
+          paragraphs.push(cleanP);
+          totalChars += cleanP.length;
+        }
+      }
+
+      const fallbackText = stripTags(bodyHtml).slice(0, 12000);
+      const textContent = (paragraphs.length > 0 ? paragraphs.join('\n\n') : fallbackText).slice(0, 12000);
+      const finalParagraphs = paragraphs.length > 0 ? paragraphs : splitIntoParagraphs(textContent);
+      const stats = estimateReadingStats(textContent);
 
       res.json({
-        url: response.url || validation.normalized,
+        url: finalUrl,
         title: title || parsed.hostname,
-        description: `${parsed.hostname} — Live Page Reader`,
+        description: metaDescription || `${siteName} — Reader View`,
+        siteName,
         sourceType: 'web',
         textContent: textContent || `Loaded ${parsed.hostname}.`,
+        paragraphs: finalParagraphs,
+        imageUrl,
+        wordCount: stats.wordCount,
+        readingTimeMinutes: stats.readingTimeMinutes,
         links,
       });
     } catch (err) {

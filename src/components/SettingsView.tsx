@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Download,
   Globe,
   Mic,
   RotateCcw,
@@ -8,11 +9,14 @@ import {
   Shield,
   Sliders,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type {
   BrowserSettings,
+  ReaderFontSize,
+  ReaderMeasure,
   ResponseStyle,
   SearchEngineId,
   SettingsSectionId,
@@ -35,6 +39,8 @@ interface SettingsViewProps {
   onResetDefaults: () => void;
   onClearHistory: () => void;
   onClearBookmarks: () => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawJson: string) => { ok: boolean; message: string };
   historyCount: number;
   bookmarkCount: number;
 }
@@ -119,6 +125,8 @@ export function SettingsView({
   onResetDefaults,
   onClearHistory,
   onClearBookmarks,
+  onExportBackup,
+  onImportBackup,
   historyCount,
   bookmarkCount,
 }: SettingsViewProps) {
@@ -130,6 +138,22 @@ export function SettingsView({
   >(null);
   const [customUrlDraft, setCustomUrlDraft] = useState(settings.search.customEngineUrl);
   const [customUrlError, setCustomUrlError] = useState('');
+  const [backupNotice, setBackupNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = onImportBackup(text);
+      setBackupNotice(result);
+    } catch {
+      setBackupNotice({ ok: false, message: 'Could not read the selected file.' });
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     setCustomUrlDraft(settings.search.customEngineUrl);
@@ -841,6 +865,77 @@ export function SettingsView({
                   onChange={(val) => updatePreferences({ showQuickLinksOnNewTab: val })}
                 />
               </div>
+
+              {/* Reader Typography Defaults */}
+              <div className="rounded-xl border border-[#2a2048] bg-[#140f25] p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Reader Typography Defaults</h3>
+                  <p className="text-xs text-[#a696ca] mt-0.5">
+                    Set the default font size and column width used when reading web articles.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <span className="block text-xs font-medium text-[#d6cbef] mb-2">
+                      Default Reader Font Size
+                    </span>
+                    <div className="inline-flex rounded-lg border border-[#2e234e] bg-[#0b0814] p-1">
+                      {(
+                        [
+                          { id: 'sm', label: 'Small' },
+                          { id: 'md', label: 'Medium' },
+                          { id: 'lg', label: 'Large' },
+                          { id: 'xl', label: 'XL' },
+                        ] as Array<{ id: ReaderFontSize; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updatePreferences({ readerFontSize: opt.id })}
+                          aria-pressed={settings.preferences.readerFontSize === opt.id}
+                          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            settings.preferences.readerFontSize === opt.id
+                              ? 'bg-purple-600 text-white'
+                              : 'text-[#a696ca] hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-[#d6cbef] mb-2">
+                      Default Reading Width
+                    </span>
+                    <div className="inline-flex rounded-lg border border-[#2e234e] bg-[#0b0814] p-1">
+                      {(
+                        [
+                          { id: 'narrow', label: 'Narrow' },
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'wide', label: 'Wide' },
+                        ] as Array<{ id: ReaderMeasure; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updatePreferences({ readerMeasure: opt.id })}
+                          aria-pressed={settings.preferences.readerMeasure === opt.id}
+                          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            settings.preferences.readerMeasure === opt.id
+                              ? 'bg-purple-600 text-white'
+                              : 'text-[#a696ca] hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
           )}
 
@@ -870,6 +965,59 @@ export function SettingsView({
                   checked={settings.preferences.blockTrackers}
                   onChange={(val) => updatePreferences({ blockTrackers: val })}
                 />
+              </div>
+
+              {/* Backup & Restore (JSON) */}
+              <div className="rounded-xl border border-[#2a2048] bg-[#140f25] p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Backup &amp; Restore (JSON)</h3>
+                  <p className="text-xs text-[#a696ca] mt-0.5">
+                    Export your settings, bookmarks, and browsing history to a local JSON file, or restore a previous backup.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportBackup();
+                      setBackupNotice({ ok: true, message: 'Backup JSON download started.' });
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-purple-500 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export Backup (.json)
+                  </button>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleImportFile}
+                    className="hidden"
+                    aria-label="Import backup JSON file"
+                    data-testid="backup-file-input"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#3d2e66] bg-[#1b1431] px-3.5 py-2 text-xs font-medium text-[#e9dfff] hover:border-purple-400 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Import Backup (.json)
+                  </button>
+                </div>
+
+                {backupNotice && (
+                  <p
+                    role="status"
+                    className={`text-xs ${
+                      backupNotice.ok ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {backupNotice.message}
+                  </p>
+                )}
               </div>
 
               <div className="rounded-xl border border-[#2a2048] bg-[#140f25] p-5 space-y-4">
