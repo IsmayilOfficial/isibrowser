@@ -3,21 +3,27 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  Copy,
   Home,
   Menu,
+  Pin,
+  PinOff,
   Plus,
   RotateCw,
   Settings,
   Sparkles,
+  Undo2,
   X,
 } from 'lucide-react';
 import type {
   BookmarkItem,
   BrowserSettings,
   BrowserTab,
+  ClosedTabEntry,
   HistoryItem,
   LoadedPageData,
   MatildaChatEntry,
+  MatildaMemoryItem,
   MatildaMood,
   SearchEngineId,
   SettingsSectionId,
@@ -28,11 +34,16 @@ import {
   INTERNAL_SETTINGS_URL,
   buildSearchUrl,
   createBackupPayload,
+  formatArticleAsMarkdown,
+  formatSummaryAsMarkdown,
   getEngineLabel,
   getQuickPromptsForTab,
   mergeSettings,
   parseAndValidateBackup,
   resolveAddressInput,
+  sanitizeMemoryText,
+  slugifyFilename,
+  sortTabsPinnedFirst,
 } from './utils/browserLogic';
 import { BrowserViewport } from './components/BrowserViewport';
 import { LibraryDrawer } from './components/LibraryDrawer';
@@ -43,7 +54,20 @@ const STORAGE_KEYS = {
   bookmarks: 'isibrowser.bookmarks.v1',
   history: 'isibrowser.history.v1',
   session: 'isibrowser.session.v1',
+  memory: 'isibrowser.memory.v1',
 };
+
+function downloadTextFile(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const downloadUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = downloadUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(downloadUrl);
+}
 
 const MAX_AGENT_STEPS = 12;
 
@@ -103,22 +127,45 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>(() =>
     loadArrayFromStorage<HistoryItem>(STORAGE_KEYS.history)
   );
+  const [memories, setMemories] = useState<MatildaMemoryItem[]>(() =>
+    loadArrayFromStorage<MatildaMemoryItem>(STORAGE_KEYS.memory)
+  );
+  const [recentlyClosedTabs, setRecentlyClosedTabs] = useState<ClosedTabEntry[]>([]);
 
   const [tabs, setTabs] = useState<BrowserTab[]>(() => {
     const initialSettings = loadSettingsFromStorage();
     if (initialSettings.preferences.startupBehavior === 'restore') {
-      const savedUrls = loadArrayFromStorage<string>(STORAGE_KEYS.session);
-      if (savedUrls.length > 0) {
-        return savedUrls.map((u) =>
-          createTabObject(
-            u,
-            u === INTERNAL_SETTINGS_URL
-              ? 'Settings'
-              : u === INTERNAL_NEWTAB_URL
-                ? 'New Tab'
-                : u
-          )
-        );
+      const savedSession = loadArrayFromStorage<string | { url: string; title?: string; isPinned?: boolean }>(
+        STORAGE_KEYS.session
+      );
+      if (savedSession.length > 0) {
+        const restored = savedSession
+          .map((entry) => {
+            if (typeof entry === 'string') {
+              return createTabObject(
+                entry,
+                entry === INTERNAL_SETTINGS_URL
+                  ? 'Settings'
+                  : entry === INTERNAL_NEWTAB_URL
+                    ? 'New Tab'
+                    : entry
+              );
+            }
+            const url = typeof entry?.url === 'string' ? entry.url : INTERNAL_NEWTAB_URL;
+            return {
+              ...createTabObject(
+                url,
+                entry?.title ||
+                  (url === INTERNAL_SETTINGS_URL
+                    ? 'Settings'
+                    : url === INTERNAL_NEWTAB_URL
+                      ? 'New Tab'
+                      : url)
+              ),
+              isPinned: Boolean(entry?.isPinned),
+            };
+          });
+        return sortTabsPinnedFirst(restored);
       }
     }
     if (initialSettings.preferences.startupBehavior === 'specific') {
@@ -139,7 +186,7 @@ export default function App() {
     {
       id: 'welcome-1',
       kind: 'assistant',
-      text: 'Hi! I’m Matilda. Ask me in any language to search, open pages, or configure settings!',
+      text: 'Hi! I’m Matilda. Ask me in any language to search, open pages, remember preferences, or manage tabs!',
     },
   ]);
 
@@ -154,13 +201,17 @@ export default function App() {
   const tabsRef = useRef(tabs);
   const activeTabIdRef = useRef(activeTabId);
   const settingsRef = useRef(settings);
+  const memoriesRef = useRef(memories);
+  const recentlyClosedRef = useRef(recentlyClosedTabs);
   tabsRef.current = tabs;
   activeTabIdRef.current = activeTabId;
   settingsRef.current = settings;
+  memoriesRef.current = memories;
+  recentlyClosedRef.current = recentlyClosedTabs;
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
 
-  // Persist settings, bookmarks, history, and open tab URLs
+  // Persist settings, bookmarks, history, memories, and open tab URLs
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
@@ -181,8 +232,18 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const urls = tabs.map((t) => t.url);
-      localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(urls));
+      localStorage.setItem(STORAGE_KEYS.memory, JSON.stringify(memories));
+    } catch {}
+  }, [memories]);
+
+  useEffect(() => {
+    try {
+      const session = tabs.map((t) => ({
+        url: t.url,
+        title: t.title,
+        isPinned: Boolean(t.isPinned),
+      }));
+      localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(session));
     } catch {}
   }, [tabs]);
 
@@ -416,6 +477,21 @@ export default function App() {
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.id === tabId);
       if (idx === -1) return prev;
+      const closing = prev[idx];
+      if (closing.isPinned) return prev;
+
+      setRecentlyClosedTabs((closed) =>
+        [
+          {
+            url: closing.url,
+            title: closing.title,
+            isPinned: false,
+            closedAt: new Date().toISOString(),
+          },
+          ...closed,
+        ].slice(0, 15)
+      );
+
       const nextTabs = prev.filter((t) => t.id !== tabId);
       if (nextTabs.length === 0) {
         const fresh = createTabObject(INTERNAL_NEWTAB_URL, 'New Tab');
@@ -429,6 +505,52 @@ export default function App() {
       return nextTabs;
     });
   }, []);
+
+  const togglePinTab = useCallback((tabId: string) => {
+    setTabs((prev) =>
+      sortTabsPinnedFirst(
+        prev.map((t) => (t.id === tabId ? { ...t, isPinned: !t.isPinned } : t))
+      )
+    );
+  }, []);
+
+  const duplicateTab = useCallback(
+    (tabId: string) => {
+      const source = tabsRef.current.find((t) => t.id === tabId);
+      if (!source) return null;
+      const copy: BrowserTab = {
+        ...createTabObject(source.url, source.title),
+        pageData: source.pageData ?? null,
+        error: source.error ?? null,
+        isPinned: false,
+      };
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === tabId);
+        if (idx === -1) return [...prev, copy];
+        const next = [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
+        return sortTabsPinnedFirst(next);
+      });
+      setActiveTabId(copy.id);
+      if (!copy.pageData && !copy.url.startsWith('isi://')) {
+        fetchTabContent(copy.id, copy.url);
+      }
+      return copy;
+    },
+    [fetchTabContent]
+  );
+
+  const reopenClosedTab = useCallback(() => {
+    const lastClosed = recentlyClosedRef.current[0];
+    if (!lastClosed) return null;
+    setRecentlyClosedTabs((prev) => prev.slice(1));
+    const reopened = createTabObject(lastClosed.url, lastClosed.title || lastClosed.url);
+    setTabs((prev) => sortTabsPinnedFirst([...prev, reopened]));
+    setActiveTabId(reopened.id);
+    if (!reopened.url.startsWith('isi://')) {
+      fetchTabContent(reopened.id, reopened.url);
+    }
+    return reopened;
+  }, [fetchTabContent]);
 
   const openSettingsTab = useCallback((section: SettingsSectionId = 'search') => {
     setSettingsSection(section);
@@ -496,6 +618,9 @@ export default function App() {
         e.preventDefault();
         addressBarRef.current?.focus();
         addressBarRef.current?.select();
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        reopenClosedTab();
       } else if (e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         openNewTab();
@@ -507,7 +632,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openNewTab, closeTab]);
+  }, [openNewTab, closeTab, reopenClosedTab]);
 
   // Speech synthesis helper respecting user settings
   const speakText = useCallback((text: string) => {
@@ -610,6 +735,13 @@ export default function App() {
         scroll: `Scrolling ${String(args.direction || 'down')}…`,
         wait: `Waiting ${String(args.seconds || 1)}s…`,
         ask_confirmation: 'Waiting for your confirmation…',
+        pin_tab: 'Toggling tab pin…',
+        duplicate_tab: 'Duplicating tab…',
+        reopen_closed_tab: 'Reopening last closed tab…',
+        export_article_markdown: 'Exporting article as Markdown…',
+        remember_fact: 'Saving to Matilda memory…',
+        list_memories: 'Checking Matilda memory…',
+        forget_fact: 'Removing memory note…',
       };
 
       const label = actionLabels[name] || `Running ${name}…`;
@@ -794,6 +926,78 @@ export default function App() {
           );
           return { ok: true, approved };
         }
+        case 'pin_tab': {
+          const tabNum = Number(args.tab_number);
+          const target =
+            Number.isInteger(tabNum) && tabNum >= 1 && tabNum <= tabsRef.current.length
+              ? tabsRef.current[tabNum - 1]
+              : tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+          if (!target) return { ok: false, error: 'Tab not found.' };
+          const willPin = !target.isPinned;
+          togglePinTab(target.id);
+          return { ok: true, title: target.title, pinned: willPin };
+        }
+        case 'duplicate_tab': {
+          const tabNum = Number(args.tab_number);
+          const target =
+            Number.isInteger(tabNum) && tabNum >= 1 && tabNum <= tabsRef.current.length
+              ? tabsRef.current[tabNum - 1]
+              : tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+          if (!target) return { ok: false, error: 'Tab not found.' };
+          const copy = duplicateTab(target.id);
+          return copy
+            ? { ok: true, title: copy.title, url: copy.url }
+            : { ok: false, error: 'Could not duplicate tab.' };
+        }
+        case 'reopen_closed_tab': {
+          const reopened = reopenClosedTab();
+          return reopened
+            ? { ok: true, title: reopened.title, url: reopened.url }
+            : { ok: false, error: 'No recently closed tabs to reopen.' };
+        }
+        case 'export_article_markdown': {
+          const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+          if (!tab || tab.url.startsWith('isi://')) {
+            return { ok: false, error: 'Open a web page or article before exporting.' };
+          }
+          const md = formatArticleAsMarkdown(tab);
+          const filename = `${slugifyFilename(tab.pageData?.title || tab.title)}.md`;
+          downloadTextFile(filename, md, 'text/markdown;charset=utf-8');
+          return { ok: true, filename };
+        }
+        case 'remember_fact': {
+          const clean = sanitizeMemoryText(args.fact);
+          if (!clean) return { ok: false, error: 'Fact text cannot be empty.' };
+          if (memoriesRef.current.some((m) => m.text.toLowerCase() === clean.toLowerCase())) {
+            return { ok: true, saved: false, note: 'Already remembered.', fact: clean };
+          }
+          const item: MatildaMemoryItem = {
+            id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            text: clean,
+            createdAt: new Date().toISOString(),
+          };
+          setMemories((prev) => [item, ...prev].slice(0, 50));
+          return { ok: true, saved: true, id: item.id, fact: item.text };
+        }
+        case 'list_memories': {
+          return {
+            ok: true,
+            memories: memoriesRef.current.map((m) => ({ id: m.id, text: m.text })),
+          };
+        }
+        case 'forget_fact': {
+          const needle = sanitizeMemoryText(args.query_or_id).toLowerCase();
+          if (!needle) return { ok: false, error: 'Provide a memory id or phrase to forget.' };
+          const matches = memoriesRef.current.filter(
+            (m) => m.id.toLowerCase() === needle || m.text.toLowerCase().includes(needle)
+          );
+          if (matches.length === 0) {
+            return { ok: false, error: 'No matching memory item found.' };
+          }
+          const removeIds = new Set(matches.map((m) => m.id));
+          setMemories((prev) => prev.filter((m) => !removeIds.has(m.id)));
+          return { ok: true, removed_count: matches.length };
+        }
         default:
           return { ok: false, error: `Unknown tool: ${name}` };
       }
@@ -801,13 +1005,16 @@ export default function App() {
     [
       appendChatEntry,
       closeTab,
+      duplicateTab,
       goBack,
       goForward,
       navigateTab,
       openNewTab,
       openSettingsTab,
       reloadActiveTab,
+      reopenClosedTab,
       requestUserConfirmation,
+      togglePinTab,
     ]
   );
 
@@ -848,6 +1055,7 @@ export default function App() {
             body: JSON.stringify({
               contents: geminiConversationRef.current,
               responseStyle: settingsRef.current.matilda.responseStyle,
+              memories: memoriesRef.current.map((m) => m.text),
             }),
             signal: controller.signal,
           });
@@ -962,25 +1170,58 @@ export default function App() {
     handleSendToMatilda(prompt);
   }, [handleSendToMatilda, matildaBusy]);
 
+  const handleAddMemory = useCallback((rawText: string) => {
+    const clean = sanitizeMemoryText(rawText);
+    if (!clean) return;
+    setMemories((prev) => {
+      if (prev.some((m) => m.text.toLowerCase() === clean.toLowerCase())) return prev;
+      const item: MatildaMemoryItem = {
+        id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: clean,
+        createdAt: new Date().toISOString(),
+      };
+      return [item, ...prev].slice(0, 50);
+    });
+  }, []);
+
+  const handleRemoveMemory = useCallback((id: string) => {
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const handleClearMemories = useCallback(() => {
+    setMemories([]);
+  }, []);
+
+  const handleExportArticleMarkdown = useCallback(() => {
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    if (!tab || tab.url.startsWith('isi://')) return;
+    const md = formatArticleAsMarkdown(tab);
+    const filename = `${slugifyFilename(tab.pageData?.title || tab.title)}.md`;
+    downloadTextFile(filename, md, 'text/markdown;charset=utf-8');
+  }, []);
+
+  const handleExportSummaryMarkdown = useCallback((replyText: string) => {
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    const title = tab && !tab.url.startsWith('isi://') ? `${tab.title} — Matilda Summary` : 'Matilda Note';
+    const md = formatSummaryAsMarkdown(title, tab?.url || '', replyText);
+    const filename = `${slugifyFilename(title, 'matilda-summary')}.md`;
+    downloadTextFile(filename, md, 'text/markdown;charset=utf-8');
+  }, []);
+
   const handleExportBackup = useCallback(() => {
     const payload = createBackupPayload({
       settings: settingsRef.current,
       bookmarks,
       history,
+      memories,
     });
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const downloadUrl = URL.createObjectURL(blob);
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const anchor = document.createElement('a');
-    anchor.href = downloadUrl;
-    anchor.download = `isibrowser-backup-${dateStamp}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(downloadUrl);
-  }, [bookmarks, history]);
+    downloadTextFile(
+      `isibrowser-backup-${dateStamp}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json'
+    );
+  }, [bookmarks, history, memories]);
 
   const handleImportBackup = useCallback((rawJson: string) => {
     const parsed = parseAndValidateBackup(rawJson);
@@ -990,9 +1231,13 @@ export default function App() {
     setSettings(parsed.data.settings);
     setBookmarks(parsed.data.bookmarks);
     setHistory(parsed.data.history);
+    if (Array.isArray(parsed.data.memories)) {
+      setMemories(parsed.data.memories);
+    }
+    const memCount = parsed.data.memories?.length ?? 0;
     return {
       ok: true,
-      message: `Restored settings, ${parsed.data.bookmarks.length} bookmarks, and ${parsed.data.history.length} history entries.`,
+      message: `Restored settings, ${parsed.data.bookmarks.length} bookmarks, ${parsed.data.history.length} history entries, and ${memCount} memories.`,
     };
   }, []);
 
@@ -1023,14 +1268,15 @@ export default function App() {
         <div className="flex flex-1 items-center gap-1 overflow-x-auto" role="tablist">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab?.id;
+            const isPinned = Boolean(tab.isPinned);
             return (
               <div
                 key={tab.id}
                 role="tab"
                 aria-selected={isActive}
-                className={`group flex items-center gap-2 rounded-t-lg border border-b-0 px-2.5 min-w-[120px] max-w-[200px] shrink-0 transition-colors ${
-                  compactTabs ? 'h-7' : 'h-8'
-                } ${
+                className={`group flex items-center gap-1.5 rounded-t-lg border border-b-0 shrink-0 transition-colors ${
+                  isPinned ? 'px-2 min-w-[78px] max-w-[140px]' : 'px-2.5 min-w-[136px] max-w-[230px]'
+                } ${compactTabs ? 'h-7' : 'h-8'} ${
                   isActive
                     ? 'bg-[#140f24] border-[#2e234e] text-white'
                     : 'bg-[#0f0b1a] border-transparent text-[#9c8cc2] hover:bg-[#161028] hover:text-white'
@@ -1042,6 +1288,9 @@ export default function App() {
                     aria-hidden="true"
                   />
                 )}
+                {isPinned && !tab.isLoading && (
+                  <Pin className="h-3 w-3 shrink-0 text-pink-300" aria-hidden="true" />
+                )}
                 <button
                   type="button"
                   onClick={() => setActiveTabId(tab.id)}
@@ -1049,18 +1298,61 @@ export default function App() {
                 >
                   {tab.title}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => closeTab(tab.id)}
-                  aria-label={`Close tab ${tab.title}`}
-                  className="rounded p-0.5 text-[#8c7bb5] hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer shrink-0"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => togglePinTab(tab.id)}
+                    aria-label={isPinned ? `Unpin tab ${tab.title}` : `Pin tab ${tab.title}`}
+                    title={isPinned ? 'Unpin tab' : 'Pin tab'}
+                    className={`rounded p-0.5 cursor-pointer shrink-0 ${
+                      isPinned
+                        ? 'text-pink-300 hover:bg-purple-500/20 hover:text-white'
+                        : 'text-[#8c7bb5] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-purple-500/20 hover:text-purple-200'
+                    } ${isActive && !isPinned ? 'opacity-100' : ''}`}
+                  >
+                    {isPinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+                  </button>
+                  {!isPinned && (
+                    <button
+                      type="button"
+                      onClick={() => duplicateTab(tab.id)}
+                      aria-label={`Duplicate tab ${tab.title}`}
+                      title="Duplicate tab"
+                      className={`rounded p-0.5 text-[#8c7bb5] hover:bg-purple-500/20 hover:text-purple-200 cursor-pointer shrink-0 ${
+                        isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                      }`}
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  )}
+                  {!isPinned && (
+                    <button
+                      type="button"
+                      onClick={() => closeTab(tab.id)}
+                      aria-label={`Close tab ${tab.title}`}
+                      title="Close tab"
+                      className="rounded p-0.5 text-[#8c7bb5] hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer shrink-0"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
+
+        {recentlyClosedTabs.length > 0 && (
+          <button
+            type="button"
+            onClick={reopenClosedTab}
+            aria-label="Reopen closed tab"
+            title={`Reopen closed tab (${recentlyClosedTabs[0].title}) — Alt+Shift+T`}
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#2e234e] bg-[#140f24] text-[#e5dcff] hover:border-purple-500 hover:bg-[#21183c] cursor-pointer"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1224,14 +1516,19 @@ export default function App() {
             onResetDefaults={() => setSettings(structuredClone(DEFAULT_SETTINGS))}
             onClearHistory={() => setHistory([])}
             onClearBookmarks={() => setBookmarks([])}
+            onClearMemories={handleClearMemories}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
+            memories={memories}
+            onAddMemory={handleAddMemory}
+            onRemoveMemory={handleRemoveMemory}
             historyCount={history.length}
             bookmarkCount={bookmarks.length}
             onNavigate={navigateTab}
             onOpenSettings={openSettingsTab}
             onReload={reloadActiveTab}
             onSummarizePage={handleSummarizeActivePage}
+            onExportArticleMarkdown={handleExportArticleMarkdown}
             viewportRef={viewportRef}
           />
         )}
@@ -1244,6 +1541,10 @@ export default function App() {
           messages={chatEntries}
           speechSettings={settings.matilda}
           quickPrompts={getQuickPromptsForTab(activeTab)}
+          memories={memories}
+          onAddMemory={handleAddMemory}
+          onRemoveMemory={handleRemoveMemory}
+          onExportSummaryMarkdown={handleExportSummaryMarkdown}
           onSendMessage={handleSendToMatilda}
           onStop={handleStopMatilda}
           onReset={handleResetMatilda}

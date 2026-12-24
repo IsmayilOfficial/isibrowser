@@ -3,6 +3,7 @@ import {
   Check,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   Globe,
   RotateCw,
@@ -15,6 +16,7 @@ import type {
   BrowserTab,
   ReaderFontSize,
   ReaderMeasure,
+  ReaderTheme,
   SearchEngineId,
   SettingsSectionId,
 } from '../types/browser';
@@ -37,14 +39,19 @@ interface BrowserViewportProps {
   onResetDefaults: () => void;
   onClearHistory: () => void;
   onClearBookmarks: () => void;
+  onClearMemories: () => void;
   onExportBackup: () => void;
   onImportBackup: (rawJson: string) => { ok: boolean; message: string };
+  memories: Array<{ id: string; text: string; createdAt: string }>;
+  onAddMemory: (text: string) => void;
+  onRemoveMemory: (id: string) => void;
   historyCount: number;
   bookmarkCount: number;
   onNavigate: (input: string, options?: { newTab?: boolean; overrideEngine?: SearchEngineId }) => void;
   onOpenSettings: (section?: SettingsSectionId) => void;
   onReload: () => void;
   onSummarizePage: () => void;
+  onExportArticleMarkdown: () => void;
   viewportRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -69,6 +76,93 @@ const MEASURE_OPTIONS: Array<{ id: ReaderMeasure; label: string }> = [
   { id: 'wide', label: 'Wide' },
 ];
 
+const THEME_OPTIONS: Array<{ id: ReaderTheme; label: string }> = [
+  { id: 'violet', label: 'Violet' },
+  { id: 'sepia', label: 'Sepia' },
+  { id: 'light', label: 'Light' },
+];
+
+const READER_THEME_STYLES: Record<
+  ReaderTheme,
+  {
+    root: string;
+    border: string;
+    title: string;
+    meta: string;
+    site: string;
+    desc: string;
+    toolbar: string;
+    segmentedBg: string;
+    btnInactive: string;
+    btnSecondary: string;
+    figure: string;
+    article: string;
+    linkHeading: string;
+    linkCard: string;
+    linkTitle: string;
+    linkSubtitle: string;
+    linkUrl: string;
+  }
+> = {
+  violet: {
+    root: 'bg-[#0d0918] text-[#f4efff]',
+    border: 'border-[#251c40]',
+    title: 'text-white',
+    meta: 'text-[#9c8cc2]',
+    site: 'text-purple-300',
+    desc: 'text-[#b5a7d6]',
+    toolbar: 'border-[#241b3d] bg-[#120d21]',
+    segmentedBg: 'border-[#2c214a] bg-[#0b0814]',
+    btnInactive: 'text-[#a696ca] hover:text-white',
+    btnSecondary: 'border-[#2e234e] bg-[#18112b] text-[#d8cdf2] hover:border-purple-400',
+    figure: 'border-[#2a2048] bg-[#130e22]',
+    article: 'border-[#261d42] bg-[#130e22] text-[#eae3fb]',
+    linkHeading: 'text-[#b8a8de]',
+    linkCard: 'border-[#271e44] bg-[#140f25] hover:border-purple-500/60 hover:bg-[#1b1433]',
+    linkTitle: 'text-purple-200',
+    linkSubtitle: 'text-[#a696ca]',
+    linkUrl: 'text-[#7d6da6]',
+  },
+  sepia: {
+    root: 'bg-[#f4ecd8] text-[#2e2418]',
+    border: 'border-[#dccdb0]',
+    title: 'text-[#1f170f]',
+    meta: 'text-[#6e5c45]',
+    site: 'text-[#7a4b1f]',
+    desc: 'text-[#4e3f2d]',
+    toolbar: 'border-[#d7c7a7] bg-[#ebe0c6]',
+    segmentedBg: 'border-[#cfbda0] bg-[#e2d4b7]',
+    btnInactive: 'text-[#5b4934] hover:text-[#1f170f]',
+    btnSecondary: 'border-[#cbb794] bg-[#f7f1e3] text-[#3a2d1e] hover:border-[#8a5d2e]',
+    figure: 'border-[#d8c8a9] bg-[#efe6d0]',
+    article: 'border-[#dccdb0] bg-[#faf5e8] text-[#2a2015]',
+    linkHeading: 'text-[#5d4a34]',
+    linkCard: 'border-[#d9c9ac] bg-[#faf4e6] hover:border-[#9e6e3b] hover:bg-[#f2e8d2]',
+    linkTitle: 'text-[#6d3e14]',
+    linkSubtitle: 'text-[#5c4a35]',
+    linkUrl: 'text-[#826f58]',
+  },
+  light: {
+    root: 'bg-[#f6f5fb] text-[#1e1b2e]',
+    border: 'border-[#ddd8ec]',
+    title: 'text-[#131022]',
+    meta: 'text-[#5f5878]',
+    site: 'text-purple-700',
+    desc: 'text-[#423c59]',
+    toolbar: 'border-[#dcd6eb] bg-[#eceaf5]',
+    segmentedBg: 'border-[#cfc8e2] bg-[#e2def0]',
+    btnInactive: 'text-[#534c6b] hover:text-[#131022]',
+    btnSecondary: 'border-[#cdc6e0] bg-white text-[#292440] hover:border-purple-500',
+    figure: 'border-[#dcd6eb] bg-white',
+    article: 'border-[#ddd8ec] bg-white text-[#221e33]',
+    linkHeading: 'text-[#4b4368]',
+    linkCard: 'border-[#dcd6eb] bg-white hover:border-purple-500/70 hover:bg-[#f1eef9]',
+    linkTitle: 'text-purple-800',
+    linkSubtitle: 'text-[#534c6b]',
+    linkUrl: 'text-[#6f688a]',
+  },
+};
+
 const FONT_SIZE_CLASSES: Record<ReaderFontSize, string> = {
   sm: 'text-[14px] leading-relaxed',
   md: 'text-[16px] leading-[1.72]',
@@ -91,14 +185,19 @@ export function BrowserViewport({
   onResetDefaults,
   onClearHistory,
   onClearBookmarks,
+  onClearMemories,
   onExportBackup,
   onImportBackup,
+  memories,
+  onAddMemory,
+  onRemoveMemory,
   historyCount,
   bookmarkCount,
   onNavigate,
   onOpenSettings,
   onReload,
   onSummarizePage,
+  onExportArticleMarkdown,
   viewportRef,
 }: BrowserViewportProps) {
   const [newTabQuery, setNewTabQuery] = useState('');
@@ -132,8 +231,12 @@ export function BrowserViewport({
           onResetDefaults={onResetDefaults}
           onClearHistory={onClearHistory}
           onClearBookmarks={onClearBookmarks}
+          onClearMemories={onClearMemories}
           onExportBackup={onExportBackup}
           onImportBackup={onImportBackup}
+          memories={memories}
+          onAddMemory={onAddMemory}
+          onRemoveMemory={onRemoveMemory}
           historyCount={historyCount}
           bookmarkCount={bookmarkCount}
         />
@@ -307,6 +410,8 @@ export function BrowserViewport({
       : estimateReadingStats(paragraphs.join('\n\n') || page?.textContent || '');
   const readerFontSize = settings.preferences.readerFontSize;
   const readerMeasure = settings.preferences.readerMeasure;
+  const readerTheme = settings.preferences.readerTheme || 'violet';
+  const t = READER_THEME_STYLES[readerTheme];
   const showHeroImage = Boolean(
     page?.imageUrl && !isSearchPage && failedImageUrl !== page.imageUrl
   );
@@ -321,25 +426,26 @@ export function BrowserViewport({
   return (
     <div
       ref={viewportRef}
-      className="flex-1 min-w-0 h-full overflow-y-auto bg-[#0d0918] text-[#f4efff]"
+      className={`flex-1 min-w-0 h-full overflow-y-auto transition-colors ${t.root}`}
       data-testid="web-viewport"
+      data-reader-theme={readerTheme}
     >
       <div className={`mx-auto px-6 py-7 space-y-6 transition-[max-width] ${MEASURE_CLASSES[readerMeasure]}`}>
         {/* Page Header */}
-        <header className="space-y-4 border-b border-[#251c40] pb-5">
+        <header className={`space-y-4 border-b pb-5 ${t.border}`}>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1 space-y-1.5">
               {(page?.siteName || (!isSearchPage && readingStats.wordCount > 0)) && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#a696ca]">
+                <div className={`flex flex-wrap items-center gap-2 text-xs ${t.meta}`}>
                   {page?.siteName && (
-                    <span className="font-medium text-purple-300">{page.siteName}</span>
+                    <span className={`font-medium ${t.site}`}>{page.siteName}</span>
                   )}
                   {page?.siteName && !isSearchPage && readingStats.wordCount > 0 && (
                     <span aria-hidden="true">·</span>
                   )}
                   {!isSearchPage && readingStats.wordCount > 0 && (
                     <span className="inline-flex items-center gap-1 font-mono-tabular">
-                      <Clock className="h-3 w-3 text-[#8e7dba]" aria-hidden="true" />
+                      <Clock className="h-3 w-3 opacity-80" aria-hidden="true" />
                       {readingStats.readingTimeMinutes} min read
                     </span>
                   )}
@@ -353,15 +459,15 @@ export function BrowserViewport({
                   )}
                 </div>
               )}
-              <h1 className="text-2xl font-semibold tracking-tight text-white leading-snug">
+              <h1 className={`text-2xl font-semibold tracking-tight leading-snug ${t.title}`}>
                 {page?.title || tab.title}
               </h1>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#9c8cc2]">
+              <div className={`flex flex-wrap items-center gap-2 text-xs ${t.meta}`}>
                 <span className="font-mono-tabular truncate max-w-lg">{tab.url}</span>
                 {page?.description && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-[#b5a7d6]">{page.description}</span>
+                    <span className={t.desc}>{page.description}</span>
                   </>
                 )}
               </div>
@@ -376,11 +482,19 @@ export function BrowserViewport({
                 <Sparkles className="h-3.5 w-3.5" />
                 {isSearchPage ? 'Summarize results' : 'Summarize with Matilda'}
               </button>
+              <button
+                type="button"
+                onClick={onExportArticleMarkdown}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${t.btnSecondary}`}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export .md
+              </button>
               <a
                 href={tab.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#34275b] bg-[#161029] px-3 py-1.5 text-xs font-medium text-[#e4daff] hover:border-purple-400 whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${t.btnSecondary}`}
               >
                 Open Original
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -391,26 +505,24 @@ export function BrowserViewport({
           {/* Reader Toolbar */}
           {!isSearchPage && paragraphs.length > 0 && (
             <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#241b3d] bg-[#120d21] px-3.5 py-2"
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2 ${t.toolbar}`}
               aria-label="Reader controls"
             >
               <div className="flex flex-wrap items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-[#9c8cc2]">Text size</span>
-                  <div className="inline-flex rounded-lg border border-[#2c214a] bg-[#0b0814] p-0.5">
-                    {FONT_SIZE_OPTIONS.map((opt) => {
-                      const active = readerFontSize === opt.id;
+                  <span className={`text-[11px] font-medium ${t.meta}`}>Theme</span>
+                  <div className={`inline-flex rounded-lg border p-0.5 ${t.segmentedBg}`}>
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = readerTheme === opt.id;
                       return (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => updateReaderPref({ readerFontSize: opt.id })}
+                          onClick={() => updateReaderPref({ readerTheme: opt.id })}
                           aria-pressed={active}
-                          aria-label={`Reader text size ${opt.label}`}
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'bg-purple-600 text-white'
-                              : 'text-[#a696ca] hover:text-white'
+                          aria-label={`Reader theme ${opt.label}`}
+                          className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            active ? 'bg-purple-600 text-white' : t.btnInactive
                           }`}
                         >
                           {opt.label}
@@ -421,8 +533,31 @@ export function BrowserViewport({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-[#9c8cc2]">Width</span>
-                  <div className="inline-flex rounded-lg border border-[#2c214a] bg-[#0b0814] p-0.5">
+                  <span className={`text-[11px] font-medium ${t.meta}`}>Text size</span>
+                  <div className={`inline-flex rounded-lg border p-0.5 ${t.segmentedBg}`}>
+                    {FONT_SIZE_OPTIONS.map((opt) => {
+                      const active = readerFontSize === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateReaderPref({ readerFontSize: opt.id })}
+                          aria-pressed={active}
+                          aria-label={`Reader text size ${opt.label}`}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            active ? 'bg-purple-600 text-white' : t.btnInactive
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className={`text-[11px] font-medium ${t.meta}`}>Width</span>
+                  <div className={`inline-flex rounded-lg border p-0.5 ${t.segmentedBg}`}>
                     {MEASURE_OPTIONS.map((opt) => {
                       const active = readerMeasure === opt.id;
                       return (
@@ -432,9 +567,7 @@ export function BrowserViewport({
                           onClick={() => updateReaderPref({ readerMeasure: opt.id })}
                           aria-pressed={active}
                           className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'bg-purple-600 text-white'
-                              : 'text-[#a696ca] hover:text-white'
+                            active ? 'bg-purple-600 text-white' : t.btnInactive
                           }`}
                         >
                           {opt.label}
@@ -448,16 +581,16 @@ export function BrowserViewport({
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2e234e] bg-[#18112b] px-2.5 py-1 text-[11px] font-medium text-[#d8cdf2] hover:border-purple-400 cursor-pointer whitespace-nowrap shrink-0"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 ${t.btnSecondary}`}
               >
                 {copiedUrl ? (
                   <>
-                    <Check className="h-3 w-3 text-emerald-400" />
+                    <Check className="h-3 w-3 text-emerald-500" />
                     Copied
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3 w-3 text-purple-300" />
+                    <Copy className="h-3 w-3" />
                     Copy Link
                   </>
                 )}
@@ -468,7 +601,7 @@ export function BrowserViewport({
 
         {/* Optional Hero Image */}
         {showHeroImage && page?.imageUrl && (
-          <figure className="flex justify-center overflow-hidden rounded-2xl border border-[#2a2048] bg-[#130e22] p-3">
+          <figure className={`flex justify-center overflow-hidden rounded-2xl border p-3 ${t.figure}`}>
             <img
               src={page.imageUrl}
               alt={page.title || tab.title}
@@ -483,7 +616,7 @@ export function BrowserViewport({
         {paragraphs.length > 0 && (
           <article
             data-testid="reader-article"
-            className={`rounded-xl border border-[#261d42] bg-[#130e22] p-6 text-[#eae3fb] space-y-4 ${
+            className={`rounded-xl border p-6 space-y-4 ${t.article} ${
               isSearchPage ? 'text-sm leading-relaxed' : FONT_SIZE_CLASSES[readerFontSize]
             }`}
           >
@@ -498,7 +631,7 @@ export function BrowserViewport({
         {/* Interactive Links / Search Results */}
         {page && page.links.length > 0 && (
           <section aria-label="Links on page" className="space-y-3">
-            <h2 className="text-sm font-medium text-[#b8a8de]">
+            <h2 className={`text-sm font-medium ${t.linkHeading}`}>
               {page.sourceType === 'search' ? 'Search Results & Links' : 'Page Links'}
             </h2>
             <div className="grid grid-cols-1 gap-2.5">
@@ -509,15 +642,15 @@ export function BrowserViewport({
                   onClick={() =>
                     onNavigate(item.url, { newTab: settings.preferences.openLinksInNewTab })
                   }
-                  className="w-full rounded-xl border border-[#271e44] bg-[#140f25] px-4 py-3 text-left transition-colors hover:border-purple-500/60 hover:bg-[#1b1433] cursor-pointer"
+                  className={`w-full rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${t.linkCard}`}
                 >
-                  <div className="text-sm font-medium text-purple-200">{item.label}</div>
+                  <div className={`text-sm font-medium ${t.linkTitle}`}>{item.label}</div>
                   {item.subtitle && (
-                    <div className="mt-0.5 text-xs text-[#a696ca] line-clamp-2">
+                    <div className={`mt-0.5 text-xs line-clamp-2 ${t.linkSubtitle}`}>
                       {item.subtitle}
                     </div>
                   )}
-                  <div className="mt-1 truncate text-[11px] font-mono-tabular text-[#7d6da6]">
+                  <div className={`mt-1 truncate text-[11px] font-mono-tabular ${t.linkUrl}`}>
                     {item.url}
                   </div>
                 </button>

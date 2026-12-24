@@ -7,12 +7,16 @@ import {
   buildSearchUrl,
   createBackupPayload,
   estimateReadingStats,
+  formatArticleAsMarkdown,
+  formatSummaryAsMarkdown,
   getQuickPromptsForTab,
   isPublicHttpUrl,
   isValidCustomSearchTemplate,
   mergeSettings,
   parseAndValidateBackup,
   resolveAddressInput,
+  slugifyFilename,
+  sortTabsPinnedFirst,
   splitIntoParagraphs,
 } from './browserLogic';
 
@@ -62,6 +66,7 @@ test('mergeSettings clamps speech parameters and validates reader preferences', 
       ...DEFAULT_SETTINGS.preferences,
       readerFontSize: 'xl',
       readerMeasure: 'narrow',
+      readerTheme: 'sepia',
     },
   });
   assert.equal(merged.matilda.rate, 1.8);
@@ -69,6 +74,7 @@ test('mergeSettings clamps speech parameters and validates reader preferences', 
   assert.equal(merged.matilda.volume, 0);
   assert.equal(merged.preferences.readerFontSize, 'xl');
   assert.equal(merged.preferences.readerMeasure, 'narrow');
+  assert.equal(merged.preferences.readerTheme, 'sepia');
 });
 
 test('isPublicHttpUrl blocks private and loopback addresses', () => {
@@ -145,4 +151,72 @@ test('getQuickPromptsForTab adapts prompts to tab type', () => {
     },
   });
   assert.ok(readerPrompts.some((p) => p.label === 'Summarize page'));
+});
+
+test('backup roundtrip sanitizes and dedupes Matilda memories', () => {
+  const payload = createBackupPayload({
+    settings: DEFAULT_SETTINGS,
+    bookmarks: [],
+    history: [],
+    memories: [
+      { id: 'm1', text: '  Prefers concise summaries  ', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'm2', text: 'prefers concise summaries', createdAt: '2026-01-02T00:00:00.000Z' },
+      { id: 'm3', text: 'Writes in Turkish and English', createdAt: '2026-01-03T00:00:00.000Z' },
+    ],
+  });
+  const parsed = parseAndValidateBackup(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.data.memories?.length, 2);
+    assert.equal(parsed.data.memories?.[0].text, 'Prefers concise summaries');
+  }
+});
+
+test('sortTabsPinnedFirst keeps pinned tabs on the left in stable order', () => {
+  const tabs = [
+    { id: 'a', isPinned: false },
+    { id: 'b', isPinned: true },
+    { id: 'c', isPinned: false },
+    { id: 'd', isPinned: true },
+  ];
+  assert.deepEqual(
+    sortTabsPinnedFirst(tabs).map((t) => t.id),
+    ['b', 'd', 'a', 'c']
+  );
+});
+
+test('markdown exporters and filename slugifier format clean documents', () => {
+  assert.equal(slugifyFilename('Hello, World! 2026'), 'hello-world-2026');
+  assert.equal(slugifyFilename('***'), 'isibrowser-export');
+
+  const articleMd = formatArticleAsMarkdown({
+    url: 'https://en.wikipedia.org/wiki/Cat',
+    title: 'Cat',
+    pageData: {
+      url: 'https://en.wikipedia.org/wiki/Cat',
+      title: 'Cat',
+      description: 'Domestic feline',
+      siteName: 'Wikipedia',
+      sourceType: 'wikipedia',
+      textContent: 'Cats are small carnivorous mammals.',
+      paragraphs: ['Cats are small carnivorous mammals.'],
+      links: [
+        { label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Cat', subtitle: 'Reference' },
+        { label: 'Bad', url: 'javascript:alert(1)' },
+      ],
+    },
+  });
+  assert.ok(articleMd.startsWith('# Cat'));
+  assert.ok(articleMd.includes('- **Site:** Wikipedia'));
+  assert.ok(articleMd.includes('Cats are small carnivorous mammals.'));
+  assert.ok(articleMd.includes('[Wikipedia](https://en.wikipedia.org/wiki/Cat)'));
+  assert.ok(!articleMd.includes('javascript:'));
+
+  const summaryMd = formatSummaryAsMarkdown(
+    'Cat Summary',
+    'https://en.wikipedia.org/wiki/Cat',
+    'Cats are friendly pets.'
+  );
+  assert.ok(summaryMd.includes('# Cat Summary'));
+  assert.ok(summaryMd.includes('Cats are friendly pets.'));
 });

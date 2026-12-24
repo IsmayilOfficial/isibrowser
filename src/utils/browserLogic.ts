@@ -4,8 +4,10 @@ import type {
   BrowserSettings,
   BrowserTab,
   HistoryItem,
+  MatildaMemoryItem,
   ReaderFontSize,
   ReaderMeasure,
+  ReaderTheme,
   SearchEngineDefinition,
   SearchEngineId,
 } from '../types/browser';
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
     blockTrackers: true,
     readerFontSize: 'md',
     readerMeasure: 'normal',
+    readerTheme: 'violet',
   },
 };
 
@@ -250,6 +253,12 @@ export function mergeSettings(raw: Partial<BrowserSettings> | null | undefined):
         preferences.readerMeasure === 'wide'
           ? (preferences.readerMeasure as ReaderMeasure)
           : DEFAULT_SETTINGS.preferences.readerMeasure,
+      readerTheme:
+        preferences.readerTheme === 'violet' ||
+        preferences.readerTheme === 'sepia' ||
+        preferences.readerTheme === 'light'
+          ? (preferences.readerTheme as ReaderTheme)
+          : DEFAULT_SETTINGS.preferences.readerTheme,
     },
   };
 }
@@ -387,10 +396,18 @@ function isSafeBookmarkOrHistoryUrl(rawUrl: string): boolean {
   }
 }
 
+export function sanitizeMemoryText(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
 export function createBackupPayload(input: {
   settings: BrowserSettings;
   bookmarks: BookmarkItem[];
   history: HistoryItem[];
+  memories?: MatildaMemoryItem[];
 }): BackupPayload {
   return {
     version: 1,
@@ -398,6 +415,7 @@ export function createBackupPayload(input: {
     settings: mergeSettings(input.settings),
     bookmarks: input.bookmarks.slice(0, 500),
     history: input.history.slice(0, 300),
+    memories: Array.isArray(input.memories) ? input.memories.slice(0, 50) : [],
   };
 }
 
@@ -417,11 +435,11 @@ export function parseAndValidateBackup(
 
   const obj = parsed as Record<string, unknown>;
   const hasAnySection =
-    'settings' in obj || 'bookmarks' in obj || 'history' in obj;
+    'settings' in obj || 'bookmarks' in obj || 'history' in obj || 'memories' in obj;
   if (!hasAnySection) {
     return {
       ok: false,
-      error: 'Backup file does not contain settings, bookmarks, or history.',
+      error: 'Backup file does not contain settings, bookmarks, history, or memories.',
     };
   }
 
@@ -477,6 +495,32 @@ export function parseAndValidateBackup(
     }
   }
 
+  const memories: MatildaMemoryItem[] = [];
+  const seenMemoryText = new Set<string>();
+  if (Array.isArray(obj.memories)) {
+    for (const item of obj.memories) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const text = sanitizeMemoryText(rec.text);
+      if (!text) continue;
+      const norm = text.toLowerCase();
+      if (seenMemoryText.has(norm)) continue;
+      seenMemoryText.add(norm);
+      memories.push({
+        id:
+          typeof rec.id === 'string' && rec.id.trim()
+            ? rec.id.trim().slice(0, 64)
+            : `mem-${Date.now()}-${memories.length}`,
+        text,
+        createdAt:
+          typeof rec.createdAt === 'string' && rec.createdAt.trim()
+            ? rec.createdAt.trim()
+            : new Date().toISOString(),
+      });
+      if (memories.length >= 50) break;
+    }
+  }
+
   return {
     ok: true,
     data: {
@@ -486,8 +530,89 @@ export function parseAndValidateBackup(
       settings,
       bookmarks,
       history,
+      memories,
     },
   };
+}
+
+export function sortTabsPinnedFirst<T extends { isPinned?: boolean }>(tabs: T[]): T[] {
+  const pinned: T[] = [];
+  const unpinned: T[] = [];
+  for (const tab of tabs) {
+    if (tab.isPinned) pinned.push(tab);
+    else unpinned.push(tab);
+  }
+  return [...pinned, ...unpinned];
+}
+
+export function slugifyFilename(input: string, fallback = 'isibrowser-export'): string {
+  const slug = String(input || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || fallback;
+}
+
+export function formatArticleAsMarkdown(tab: Pick<BrowserTab, 'url' | 'title' | 'pageData'>): string {
+  const page = tab.pageData;
+  const title = (page?.title || tab.title || 'Untitled').trim();
+  const paragraphs =
+    page?.paragraphs && page.paragraphs.length > 0
+      ? page.paragraphs
+      : page?.textContent
+        ? splitIntoParagraphs(page.textContent)
+        : [];
+  const stats =
+    page?.wordCount && page?.readingTimeMinutes
+      ? { wordCount: page.wordCount, readingTimeMinutes: page.readingTimeMinutes }
+      : estimateReadingStats(paragraphs.join('\n\n'));
+
+  const lines: string[] = [`# ${title}`, ''];
+  lines.push(`- **Source:** ${tab.url}`);
+  if (page?.siteName) lines.push(`- **Site:** ${page.siteName}`);
+  if (stats.wordCount > 0) {
+    lines.push(`- **Reading time:** ${stats.readingTimeMinutes} min (${stats.wordCount.toLocaleString()} words)`);
+  }
+  lines.push(`- **Exported:** ${new Date().toISOString().slice(0, 10)}`);
+
+  if (page?.description) {
+    lines.push('', `> ${page.description}`);
+  }
+
+  if (page?.imageUrl && isSafeBookmarkOrHistoryUrl(page.imageUrl)) {
+    lines.push('', `![${title}](${page.imageUrl})`);
+  }
+
+  if (paragraphs.length > 0) {
+    lines.push('', ...paragraphs.flatMap((p) => [p, '']));
+  }
+
+  if (page?.links && page.links.length > 0) {
+    lines.push('## Links', '');
+    for (const item of page.links) {
+      if (!isSafeBookmarkOrHistoryUrl(item.url)) continue;
+      const safeLabel = item.label.replace(/[[\]]/g, '').trim() || item.url;
+      lines.push(`- [${safeLabel}](${item.url})${item.subtitle ? ` — ${item.subtitle}` : ''}`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim() + '\n';
+}
+
+export function formatSummaryAsMarkdown(title: string, url: string, text: string): string {
+  const safeTitle = (title || 'Matilda Summary').trim();
+  const lines: string[] = [
+    `# ${safeTitle}`,
+    '',
+    '- **Assistant:** Matilda (исиBrowser)',
+  ];
+  if (url && !url.startsWith('isi://')) {
+    lines.push(`- **Page:** ${url}`);
+  }
+  lines.push(`- **Exported:** ${new Date().toISOString().slice(0, 10)}`, '', text.trim(), '');
+  return lines.join('\n');
 }
 
 export interface QuickPromptChip {

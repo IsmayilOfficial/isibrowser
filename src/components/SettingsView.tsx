@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Brain,
   Check,
   Download,
   Globe,
   Mic,
+  Plus,
   RotateCcw,
   Search,
   Shield,
@@ -12,11 +14,14 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   BrowserSettings,
+  MatildaMemoryItem,
   ReaderFontSize,
   ReaderMeasure,
+  ReaderTheme,
   ResponseStyle,
   SearchEngineId,
   SettingsSectionId,
@@ -39,8 +44,12 @@ interface SettingsViewProps {
   onResetDefaults: () => void;
   onClearHistory: () => void;
   onClearBookmarks: () => void;
+  onClearMemories: () => void;
   onExportBackup: () => void;
   onImportBackup: (rawJson: string) => { ok: boolean; message: string };
+  memories: MatildaMemoryItem[];
+  onAddMemory: (text: string) => void;
+  onRemoveMemory: (id: string) => void;
   historyCount: number;
   bookmarkCount: number;
 }
@@ -125,8 +134,12 @@ export function SettingsView({
   onResetDefaults,
   onClearHistory,
   onClearBookmarks,
+  onClearMemories,
   onExportBackup,
   onImportBackup,
+  memories,
+  onAddMemory,
+  onRemoveMemory,
   historyCount,
   bookmarkCount,
 }: SettingsViewProps) {
@@ -139,6 +152,7 @@ export function SettingsView({
   const [customUrlDraft, setCustomUrlDraft] = useState(settings.search.customEngineUrl);
   const [customUrlError, setCustomUrlError] = useState('');
   const [backupNotice, setBackupNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [memoryDraft, setMemoryDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -686,6 +700,84 @@ export function SettingsView({
                   onChange={(val) => updateMatilda({ confirmSensitiveActions: val })}
                 />
               </div>
+
+              {/* Matilda Memory */}
+              <div className="rounded-xl border border-[#2a2048] bg-[#140f25] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Brain className="h-4 w-4 text-purple-400" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">Matilda Memory</h3>
+                      <p className="text-xs text-[#a696ca] mt-0.5">
+                        Short preferences and facts saved locally so Matilda remembers them across chats.
+                      </p>
+                    </div>
+                  </div>
+                  {memories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onClearMemories}
+                      className="rounded-lg border border-[#3d2e66] bg-[#1b1431] px-3 py-1.5 text-xs text-[#e9dfff] hover:border-rose-400/60 hover:text-rose-200 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = memoryDraft.trim();
+                    if (!clean) return;
+                    onAddMemory(clean);
+                    setMemoryDraft('');
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={memoryDraft}
+                    onChange={(e) => setMemoryDraft(e.target.value)}
+                    placeholder="e.g. Prefer bullet-point summaries in English"
+                    aria-label="New Matilda memory"
+                    maxLength={200}
+                    className="flex-1 min-w-0 rounded-lg border border-[#342859] bg-[#0b0814] px-3 py-2 text-sm text-white placeholder-[#7d6da6] outline-none focus:border-purple-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!memoryDraft.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-purple-500 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
+                  </button>
+                </form>
+
+                {memories.length === 0 ? (
+                  <p className="text-xs text-[#8d7db5]">
+                    No saved memories yet. Ask Matilda to remember a preference or add one here.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {memories.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-[#2a2048] bg-[#100b1d] px-3.5 py-2 text-xs text-[#ece4ff]"
+                      >
+                        <span className="break-words min-w-0 flex-1">{item.text}</span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveMemory(item.id)}
+                          aria-label={`Delete memory ${item.text}`}
+                          className="rounded p-1 text-[#8d7db5] hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer shrink-0"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </section>
           )}
 
@@ -871,8 +963,37 @@ export function SettingsView({
                 <div>
                   <h3 className="text-sm font-semibold text-white">Reader Typography Defaults</h3>
                   <p className="text-xs text-[#a696ca] mt-0.5">
-                    Set the default font size and column width used when reading web articles.
+                    Set the default reading theme, font size, and column width used when reading web articles.
                   </p>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-[#d6cbef] mb-2">
+                    Default Reading Theme
+                  </span>
+                  <div className="inline-flex rounded-lg border border-[#2e234e] bg-[#0b0814] p-1">
+                    {(
+                      [
+                        { id: 'violet', label: 'Dark Violet' },
+                        { id: 'sepia', label: 'Sepia' },
+                        { id: 'light', label: 'Soft Light' },
+                      ] as Array<{ id: ReaderTheme; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updatePreferences({ readerTheme: opt.id })}
+                        aria-pressed={settings.preferences.readerTheme === opt.id}
+                        className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          settings.preferences.readerTheme === opt.id
+                            ? 'bg-purple-600 text-white'
+                            : 'text-[#a696ca] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -972,7 +1093,7 @@ export function SettingsView({
                 <div>
                   <h3 className="text-sm font-semibold text-white">Backup &amp; Restore (JSON)</h3>
                   <p className="text-xs text-[#a696ca] mt-0.5">
-                    Export your settings, bookmarks, and browsing history to a local JSON file, or restore a previous backup.
+                    Export your settings, bookmarks, browsing history, and Matilda memories to a local JSON file, or restore a previous backup.
                   </p>
                 </div>
 

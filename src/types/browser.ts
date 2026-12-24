@@ -13,6 +13,7 @@ export type TabDensity = 'standard' | 'compact';
 export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
 export type ReaderFontSize = 'sm' | 'md' | 'lg' | 'xl';
 export type ReaderMeasure = 'narrow' | 'normal' | 'wide';
+export type ReaderTheme = 'violet' | 'sepia' | 'light';
 
 export interface SearchEngineDefinition {
   id: SearchEngineId;
@@ -57,6 +58,7 @@ export interface BrowserPreferences {
   blockTrackers: boolean;
   readerFontSize: ReaderFontSize;
   readerMeasure: ReaderMeasure;
+  readerTheme: ReaderTheme;
 }
 
 export interface BrowserSettings {
@@ -74,6 +76,20 @@ export interface BrowserTab {
   historyIndex: number;
   pageData?: LoadedPageData | null;
   error?: string | null;
+  isPinned?: boolean;
+}
+
+export interface ClosedTabEntry {
+  url: string;
+  title: string;
+  isPinned?: boolean;
+  closedAt: string;
+}
+
+export interface MatildaMemoryItem {
+  id: string;
+  text: string;
+  createdAt: string;
 }
 
 export interface LoadedPageData {
@@ -98,6 +114,7 @@ export interface BackupPayload {
   settings: BrowserSettings;
   bookmarks: BookmarkItem[];
   history: HistoryItem[];
+  memories?: MatildaMemoryItem[];
 }
 
 export interface BookmarkItem {
